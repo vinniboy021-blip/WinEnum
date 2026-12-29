@@ -1,0 +1,15 @@
+FROM mcr.microsoft.com/powershell:lts-ubuntu-22.04
+
+LABEL maintainer="vinniboy021-blip"
+LABEL description="WinEnum test runner - syntax, lint, Pester unit tests"
+
+RUN pwsh -NoProfile -Command " \
+    Set-PSRepository PSGallery -InstallationPolicy Trusted; \
+    Install-Module PSScriptAnalyzer -Force -Scope AllUsers; \
+    Install-Module Pester -Force -Scope AllUsers -MinimumVersion 5.0"
+
+WORKDIR /winenum
+COPY WinEnum.ps1 .
+COPY tests/ ./tests/
+
+ENTRYPOINT ["pwsh", "-NoProfile", "-File", "/winenum/docker/run-tests.ps1"]

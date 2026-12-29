@@ -1,0 +1,97 @@
+# Vulnerable Windows Lab -- requer Docker Desktop com Windows Containers
+# Uso: docker build -t winenum-winlab -f docker/Dockerfile.winlab .
+#      docker run -it winenum-winlab powershell
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
+
+SHELL ["powershell", "-NoProfile", "-Command"]
+
+# Criar usuarios vulneraveis
+RUN New-LocalUser -Name "svc_backup" -Password (ConvertTo-SecureString "Backup2024!" -AsPlainText -Force) -PasswordNeverExpires -UserMayNotChangePassword; \
+    New-LocalUser -Name "svc_sql" -Password (ConvertTo-SecureString "SQLServer123" -AsPlainText -Force) -PasswordNeverExpires -UserMayNotChangePassword; \
+    New-LocalUser -Name "admin_legacy" -Password (ConvertTo-SecureString "P@ssw0rd" -AsPlainText -Force) -PasswordNeverExpires -UserMayNotChangePassword; \
+    Add-LocalGroupMember -Group "Administrators" -Member "admin_legacy"
+
+# AutoLogon (WinEnum deve detectar)
+RUN Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "DefaultUserName" -Value "admin_legacy"; \
+    Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "DefaultPassword" -Value "P@ssw0rd"; \
+    Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "AutoAdminLogon" -Value "1"
+
+# Servico com unquoted path (privesc classico)
+RUN New-Item -Path "C:\Program Files\Vulnerable App" -ItemType Directory -Force; \
+    Copy-Item C:\Windows\System32\cmd.exe "C:\Program Files\Vulnerable App\service.exe"; \
+    New-Service -Name "VulnSvc" -BinaryPathName "C:\Program Files\Vulnerable App\service.exe -svc" -DisplayName "Vulnerable Service" -StartupType Manual
+
+# Servico com binario gravavel por Everyone
+RUN New-Item -Path "C:\Tools" -ItemType Directory -Force; \
+    Copy-Item C:\Windows\System32\cmd.exe "C:\Tools\monitor.exe"; \
+    New-Service -Name "MonitorSvc" -BinaryPathName '"C:\Tools\monitor.exe"' -DisplayName "Monitor Service" -StartupType Manual; \
+    $acl = Get-Acl "C:\Tools\monitor.exe"; \
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule("Everyone","FullControl","Allow"); \
+    $acl.SetAccessRule($rule); \
+    Set-Acl "C:\Tools\monitor.exe" $acl
+
+# AlwaysInstallElevated (privesc via MSI)
+RUN New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer" -Force; \
+    Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer" -Name "AlwaysInstallElevated" -Value 1 -Type DWord; \
+    New-Item -Path "HKCU:\SOFTWARE\Policies\Microsoft\Windows\Installer" -Force; \
+    Set-ItemProperty -Path "HKCU:\SOFTWARE\Policies\Microsoft\Windows\Installer" -Name "AlwaysInstallElevated" -Value 1 -Type DWord
+
+# PATH hijack (diretorio gravavel no PATH)
+RUN New-Item -Path "C:\CustomBin" -ItemType Directory -Force; \
+    $acl = Get-Acl "C:\CustomBin"; \
+    $rule = New-Object System.Security.AccessControl.FileSystemAccessRule("Everyone","FullControl","Allow"); \
+    $acl.SetAccessRule($rule); \
+    Set-Acl "C:\CustomBin" $acl; \
+    [Environment]::SetEnvironmentVariable("PATH", $env:PATH + ";C:\CustomBin", "Machine")
+
+# Credenciais em registro (VNC password)
+RUN New-Item -Path "HKLM:\SOFTWARE\RealVNC\WinVNC4" -Force; \
+    Set-ItemProperty -Path "HKLM:\SOFTWARE\RealVNC\WinVNC4" -Name "Password" -Value "6bcf2a8a0d4e2a1e"
+
+# WiFi profile simulado com senha
+RUN New-Item -Path "C:\ProgramData\Microsoft\Wlansvc\Profiles\Interfaces\fake" -ItemType Directory -Force; \
+    @"
+<?xml version="1.0"?>
+<WLANProfile><name>CorpWiFi</name><MSM><security><sharedKey><keyMaterial>WiFiPassword123!</keyMaterial></sharedKey></security></MSM></WLANProfile>
+"@ | Out-File "C:\ProgramData\Microsoft\Wlansvc\Profiles\Interfaces\fake\corp.xml" -Encoding utf8
+
+# Arquivos sensiveis espalhados
+RUN New-Item -Path "C:\inetpub\wwwroot" -ItemType Directory -Force; \
+    @"
+<configuration>
+  <connectionStrings>
+    <add name="DefaultConnection" connectionString="Server=db01;Database=app;User=sa;Password=Str0ngP@ss!" />
+  </connectionStrings>
+</configuration>
+"@ | Out-File "C:\inetpub\wwwroot\web.config" -Encoding utf8
+
+RUN @"
+[default]
+aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+"@ | Out-File "C:\Users\Public\.aws\credentials" -Encoding utf8 -Force
+
+# Tarefa agendada com binario gravavel
+RUN $action = New-ScheduledTaskAction -Execute "C:\Tools\monitor.exe"; \
+    $trigger = New-ScheduledTaskTrigger -Daily -At 3am; \
+    Register-ScheduledTask -TaskName "NightlyBackup" -Action $action -Trigger $trigger -User "SYSTEM" -Force
+
+# Defender exclusion (WinEnum deve flaggear)
+RUN try { Set-MpPreference -ExclusionPath "C:\Tools" -ErrorAction SilentlyContinue } catch {}
+
+# Chave SSH dummy
+RUN New-Item -Path "C:\Users\Public\.ssh" -ItemType Directory -Force; \
+    @"
+-----BEGIN RSA PRIVATE KEY-----
+MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yOB
+FAKEKEYCONTENTFAKEKEYCONTENTFAKEKEYCONTENT
+-----END RSA PRIVATE KEY-----
+"@ | Out-File "C:\Users\Public\.ssh\id_rsa" -Encoding utf8
+
+# Copiar WinEnum para dentro do container
+WORKDIR C:\WinEnum
+COPY WinEnum.ps1 .
+
+# Print Spooler habilitado por padrao no Server Core
+
+CMD ["powershell", "-NoExit", "-Command", "Write-Host 'WinEnum Vulnerable Lab Ready!' -ForegroundColor Green; Write-Host 'Run: .\\WinEnum.ps1' -ForegroundColor Yellow"]

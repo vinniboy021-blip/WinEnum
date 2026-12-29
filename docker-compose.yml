@@ -1,0 +1,42 @@
+# WinEnum Docker Lab
+# Uso:
+#   docker compose up test          -- roda testes (Linux, funciona em qualquer host)
+#   docker compose up winlab        -- lab vulneravel (requer Docker Desktop com Windows Containers)
+#   docker compose run test-shell   -- shell interativo para debug
+
+services:
+
+  # ============================================================
+  # TEST RUNNER (Linux/pwsh) -- syntax, lint, Pester
+  # Funciona em qualquer Docker host (Linux, Mac, Windows WSL)
+  # ============================================================
+  test:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.test
+    volumes:
+      - ./docker/run-tests.ps1:/winenum/docker/run-tests.ps1:ro
+    profiles: ["test", "default"]
+
+  # Shell interativo para debug de testes
+  test-shell:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.test
+    entrypoint: ["pwsh", "-NoProfile"]
+    profiles: ["debug"]
+
+  # ============================================================
+  # VULNERABLE WINDOWS LAB (Windows Containers)
+  # Requer: Docker Desktop com "Switch to Windows containers"
+  # Contem: AutoLogon, unquoted paths, writable services,
+  #         AlwaysInstallElevated, PATH hijack, credenciais
+  #         em registro, arquivos sensiveis, SSH keys, AWS creds
+  # ============================================================
+  winlab:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.winlab
+    stdin_open: true
+    tty: true
+    profiles: ["winlab"]
