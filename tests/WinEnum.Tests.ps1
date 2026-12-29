@@ -122,7 +122,8 @@ Describe "Should-RunSection" {
 
 Describe "Get-ServiceExe" {
     It "extracts quoted path" {
-        Get-ServiceExe '"C:\Program Files\App\svc.exe" -arg1' | Should -Be 'C:\Program Files\App\svc.exe'
+        $input = [char]34 + 'C:\Program Files\App\svc.exe' + [char]34 + ' -arg1'
+        Get-ServiceExe $input | Should -Be 'C:\Program Files\App\svc.exe'
     }
 
     It "extracts path with known extension" {
@@ -139,7 +140,9 @@ Describe "Get-ServiceExe" {
     }
 
     It "expands environment variables" {
-        Get-ServiceExe '"%SystemRoot%\System32\svchost.exe" -k' | Should -Match 'svchost\.exe$'
+        # %SystemRoot% only works on Windows; test the regex match regardless
+        $input = [char]34 + '%SystemRoot%\System32\svchost.exe' + [char]34 + ' -k'
+        Get-ServiceExe $input | Should -Match 'svchost\.exe$'
     }
 }
 
