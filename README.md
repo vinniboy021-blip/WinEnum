@@ -161,12 +161,6 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 - Elevacao (Admin) recomendada para enumeracao completa
 - Funciona sem elevacao com escopo reduzido
 
-## Aviso Legal
-
-> **Este toolkit e destinado EXCLUSIVAMENTE para testes de penetracao autorizados e avaliacoes de seguranca.**
-> O uso nao autorizado contra sistemas que voce nao possui ou nao tem permissao explicita para testar e ilegal.
-> O autor nao se responsabiliza pelo uso indevido desta ferramenta.
-
 ## Licenca
 
 MIT License — veja [LICENSE](LICENSE)
