@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    name: PSScriptAnalyzer Lint
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+
+      - name: Run PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $results = Invoke-ScriptAnalyzer -Path ./WinEnum.ps1 -Severity Error,Warning -ExcludeRule PSAvoidUsingWriteHost,PSAvoidUsingConvertToSecureStringWithPlainText,PSAvoidUsingPlainTextForPassword,PSUseShouldProcessForStateChangingFunctions,PSAvoidUsingWMICmdlet
+          if ($results) {
+            $results | Format-Table -AutoSize
+            Write-Error "PSScriptAnalyzer found $($results.Count) issue(s)"
+            exit 1
+          }
+          Write-Host "No issues found" -ForegroundColor Green
+
+  syntax:
+    name: Syntax Validation
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse script (syntax check)
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path ./WinEnum.ps1),
+            [ref]$null,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Host "Syntax OK" -ForegroundColor Green
+
+      - name: Verify param block loads
+        shell: pwsh
+        run: |
+          $cmd = Get-Command ./WinEnum.ps1
+          $params = $cmd.Parameters.Keys
+          $expected = @('OutputDir','Sections','Quick','NoDump','LiveOutput','Format','TimeoutSec','Redact','AutoCleanMin')
+          foreach ($p in $expected) {
+            if ($p -notin $params) {
+              Write-Error "Missing parameter: $p"
+              exit 1
+            }
+          }
+          Write-Host "All $($expected.Count) parameters present" -ForegroundColor Green
+
+  csharp-compile:
+    name: C# Inline Compilation
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract and compile C# types
+        shell: pwsh
+        run: |
+          # Extract Add-Type blocks and verify they compile
+          $content = Get-Content ./WinEnum.ps1 -Raw
+          $pattern = "(?s)Add-Type\s+-TypeDefinition\s+@[`"'](.+?)@[`"']"
+          $matches = [regex]::Matches($content, $pattern)
+
+          Write-Host "Found $($matches.Count) Add-Type block(s)"
+
+          $failed = 0
+          $i = 0
+          foreach ($m in $matches) {
+            $i++
+            $code = $m.Groups[1].Value
+            try {
+              Add-Type -TypeDefinition $code -ErrorAction Stop
+              Write-Host "  [$i] Compiled OK" -ForegroundColor Green
+            } catch {
+              Write-Error "  [$i] FAILED: $($_.Exception.Message)"
+              $failed++
+            }
+          }
+
+          if ($failed -gt 0) {
+            Write-Error "$failed C# block(s) failed to compile"
+            exit 1
+          }
+
+  metadata:
+    name: Report Metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Script stats
+        run: |
+          echo "## WinEnum Stats" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          LINES=$(wc -l < WinEnum.ps1)
+          SECTIONS=$(grep -c 'Try-Sec ' WinEnum.ps1 || true)
+          FINDINGS=$(grep -c 'Add-Finding ' WinEnum.ps1 || true)
+          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Lines | $LINES |" >> $GITHUB_STEP_SUMMARY
+          echo "| Sections (Try-Sec) | $SECTIONS |" >> $GITHUB_STEP_SUMMARY
+          echo "| Finding checks | $FINDINGS |" >> $GITHUB_STEP_SUMMARY
+          echo "| File size | $(du -h WinEnum.ps1 | cut -f1) |" >> $GITHUB_STEP_SUMMARY
