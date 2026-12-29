@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate SHA-256
+        run: |
+          sha256sum WinEnum.ps1 > WinEnum.ps1.sha256
+          cat WinEnum.ps1.sha256
+
+      - name: Script stats
+        id: stats
+        run: |
+          echo "lines=$(wc -l < WinEnum.ps1)" >> $GITHUB_OUTPUT
+          echo "sections=$(grep -c 'Try-Sec ' WinEnum.ps1 || true)" >> $GITHUB_OUTPUT
+          echo "findings=$(grep -c 'Add-Finding ' WinEnum.ps1 || true)" >> $GITHUB_OUTPUT
+          echo "size=$(du -h WinEnum.ps1 | cut -f1)" >> $GITHUB_OUTPUT
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## Stats
+            | Metric | Value |
+            |--------|-------|
+            | Lines | ${{ steps.stats.outputs.lines }} |
+            | Sections | ${{ steps.stats.outputs.sections }} |
+            | Finding checks | ${{ steps.stats.outputs.findings }} |
+            | File size | ${{ steps.stats.outputs.size }} |
+
+            ## Verification
+            ```
+            sha256sum -c WinEnum.ps1.sha256
+            ```
+          files: |
+            WinEnum.ps1
+            WinEnum.ps1.sha256

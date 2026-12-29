@@ -34,15 +34,81 @@
 #  Um hash divergente do combinado indica possivel adulteracao do script.
 # ============================================================
 
-# --- Parametros do script ---
-# -OutputDir     : diretorio de saida (default C:\Temp)
-# -Sections      : lista de secoes a executar (vazio = todas). Valores: Host,System,Users,Network,
-#                  Procs,Tasks,Creds,Privesc,Files,AD,PrivescAdv,CredsAdv,Detection,SCCM,Tree,Spooler
-# -Quick         : modo rapido — pula arvore de diretorios e busca em arquivos (secoes 8 e 14)
-# -NoDump        : nao copia artefatos (SAM, Login Data, etc.), apenas enumera
-# -LiveOutput    : mostra findings no console em tempo real conforme sao descobertos
-# -Format        : formato de saida: txt, json, csv, html, all (default: all)
-# -TimeoutSec    : timeout maximo por secao em segundos (default: 120)
+<#
+.SYNOPSIS
+    WinEnum v2.0 — Windows Post-Exploitation Enumeration Toolkit
+
+.DESCRIPTION
+    Script PowerShell standalone para enumeracao completa de ambientes Windows
+    durante testes de penetracao autorizados. Sem dependencias externas — usa
+    APIs nativas, WMI, ADSI e C# inline (P/Invoke).
+
+    Cobre 50+ tecnicas em 15 secoes: system info, network, users, services,
+    credentials, privilege escalation, Active Directory (Kerberoasting, AS-REP,
+    AD CS ESC1-ESC8, Shadow Credentials), SCCM/MECM, AV/EDR detection,
+    PrintNightmare assessment, e mais.
+
+    Gera relatorios em TXT, JSON, CSV e HTML com risk scoring automatico.
+
+.PARAMETER OutputDir
+    Diretorio de saida para relatorios e dumps. Default: C:\Temp
+
+.PARAMETER Sections
+    Lista de secoes a executar. Valores validos:
+    Host, System, Users, Network, Procs, Tasks, Creds, Privesc, Files,
+    AD, PrivescAdv, CredsAdv, Detection, SCCM, Tree, Spooler
+    Se omitido, executa todas as secoes.
+
+.PARAMETER Quick
+    Modo rapido — pula enumeracoes demoradas (arvore de diretorios, busca em arquivos).
+
+.PARAMETER NoDump
+    Nao copia artefatos (SAM, Login Data, etc.), apenas enumera.
+
+.PARAMETER LiveOutput
+    Mostra findings no console em tempo real conforme sao descobertos.
+
+.PARAMETER Format
+    Formato de saida: txt, json, csv, html, all. Default: all
+
+.PARAMETER TimeoutSec
+    Timeout maximo por secao em segundos. Default: 120
+
+.PARAMETER Redact
+    Redacta credenciais (passwords, tokens, API keys) no output.
+
+.PARAMETER AutoCleanMin
+    Auto-deleta artefatos apos N minutos. 0 = desabilitado. Default: 0
+
+.EXAMPLE
+    .\WinEnum.ps1
+    Executa enumeracao completa com todas as secoes.
+
+.EXAMPLE
+    .\WinEnum.ps1 -Sections Privesc,Creds -Quick
+    Apenas privilege escalation e credenciais, modo rapido.
+
+.EXAMPLE
+    .\WinEnum.ps1 -Format html -Redact -LiveOutput
+    HTML com credenciais redactadas e output em tempo real.
+
+.EXAMPLE
+    .\WinEnum.ps1 -NoDump -AutoCleanMin 30
+    Sem dumps de memoria, auto-limpeza em 30 minutos.
+
+.EXAMPLE
+    .\WinEnum.ps1 -Sections AD -OutputDir D:\Pentest\Out
+    Apenas enumeracao Active Directory, saida em diretorio customizado.
+
+.NOTES
+    Requer PowerShell 5.1+ (Windows 10/11/Server 2016+).
+    Elevacao (Admin) recomendada para enumeracao completa.
+    Exit code = risk score (0=limpo, >0=risco encontrado).
+    EXCLUSIVAMENTE para testes de penetracao autorizados.
+
+.LINK
+    https://github.com/vinniboy021-blip/WinEnum
+#>
 [CmdletBinding()]
 param(
     [string]$OutputDir = "C:\Temp",
@@ -56,6 +122,30 @@ param(
     [switch]$Redact,
     [int]$AutoCleanMin = 0
 )
+
+# --- Banner ---
+$banner = @"
+
+ ╔══════════════════════════════════════════════════════════════╗
+ ║          __        ___       _____                          ║
+ ║          \ \      / (_)_ __ | ____|_ __  _   _ _ __ ___    ║
+ ║           \ \ /\ / /| | '_ \|  _| | '_ \| | | | '_ ' _ \  ║
+ ║            \ V  V / | | | | | |___| | | | |_| | | | | | |  ║
+ ║             \_/\_/  |_|_| |_|_____|_| |_|\__,_|_| |_| |_|  ║
+ ║                                                              ║
+ ║          Windows Post-Exploitation Enumeration v2.0          ║
+ ║          github.com/vinniboy021-blip/WinEnum                 ║
+ ╚══════════════════════════════════════════════════════════════╝
+"@
+Write-Host $banner -ForegroundColor Cyan
+Write-Host " [*] Timestamp : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor DarkGray
+Write-Host " [*] User      : $env:USERDOMAIN\$env:USERNAME" -ForegroundColor DarkGray
+Write-Host " [*] Host      : $env:COMPUTERNAME" -ForegroundColor DarkGray
+Write-Host " [*] Elevated  : $([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)" -ForegroundColor DarkGray
+Write-Host " [*] PS Version: $($PSVersionTable.PSVersion)" -ForegroundColor DarkGray
+Write-Host " [*] Sections  : $(if ($Sections.Count -eq 0) { 'ALL' } else { $Sections -join ', ' })" -ForegroundColor DarkGray
+Write-Host " [*] Format    : $Format | Quick=$Quick | NoDump=$NoDump | Redact=$Redact" -ForegroundColor DarkGray
+Write-Host ""
 
 # --- Mapa de secoes para filtragem por -Sections ---
 $SectionMap = @{

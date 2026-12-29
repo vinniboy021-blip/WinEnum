@@ -6,10 +6,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/vinniboy021-blip/WinEnum/actions/workflows/ci.yml"><img src="https://github.com/vinniboy021-blip/WinEnum/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/PowerShell-5.1%2B-blue?logo=powershell" alt="PowerShell 5.1+">
   <img src="https://img.shields.io/badge/Windows-10%2F11%2FServer-0078D6?logo=windows" alt="Windows">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT">
-  <img src="https://img.shields.io/badge/Lines-2063-orange" alt="Lines">
+  <img src="https://img.shields.io/badge/Tests-Pester%205-purple" alt="Pester">
+  <img src="https://img.shields.io/badge/Lines-2100%2B-orange" alt="Lines">
 </p>
 
 ---
@@ -154,12 +156,44 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 - **`-AutoCleanMin`**: auto-deleta artefatos apos N minutos
 - **SHA-256**: cadeia de custodia para todos os arquivos gerados
 
+## Comparacao com Outras Ferramentas
+
+| Feature | WinEnum | WinPEAS | Seatbelt | SharpUp |
+|---------|:-------:|:-------:|:--------:|:-------:|
+| Linguagem | PowerShell | C# | C# | C# |
+| Dependencias externas | Nenhuma | .NET | .NET | .NET |
+| AD CS ESC1-ESC8 | Yes | Parcial | No | No |
+| Shadow Credentials | Yes | No | No | No |
+| SCCM/MECM NAA | Yes | No | Parcial | No |
+| Kerberoasting | Yes | Yes | Yes | No |
+| Browser credentials | Yes | Yes | Yes | No |
+| PrintNightmare check | Yes | Yes | Parcial | No |
+| AV/EDR detection | Yes | Yes | Yes | No |
+| Risk scoring | Yes | No | No | No |
+| HTML report | Yes | No | No | No |
+| JSON/CSV export | Yes | No | No | No |
+| Auto-cleanup | Yes | No | No | No |
+| Credential redaction | Yes | No | No | No |
+| Get-Help integrado | Yes | N/A | N/A | N/A |
+| Pester tests | Yes | N/A | N/A | N/A |
+| CI/CD pipeline | Yes | Yes | Yes | No |
+
 ## Requisitos
 
 - PowerShell 5.1+ (Windows 10/11/Server 2016+)
 - Sem modulos externos necessarios
 - Elevacao (Admin) recomendada para enumeracao completa
 - Funciona sem elevacao com escopo reduzido
+
+## Contribuindo
+
+Veja [CONTRIBUTING.md](CONTRIBUTING.md) para guidelines.
+
+## Aviso Legal
+
+> **Este toolkit e destinado EXCLUSIVAMENTE para testes de penetracao autorizados e avaliacoes de seguranca.**
+> O uso nao autorizado contra sistemas que voce nao possui ou nao tem permissao explicita para testar e ilegal.
+> O autor nao se responsabiliza pelo uso indevido desta ferramenta.
 
 ## Licenca
 
