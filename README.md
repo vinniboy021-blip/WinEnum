@@ -11,7 +11,9 @@
   <img src="https://img.shields.io/badge/Windows-10%2F11%2FServer-0078D6?logo=windows" alt="Windows">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT">
   <img src="https://img.shields.io/badge/Tests-Pester%205-purple" alt="Pester">
-  <img src="https://img.shields.io/badge/Lines-2100%2B-orange" alt="Lines">
+  <img src="https://img.shields.io/badge/Lines-2800%2B-orange" alt="Lines">
+  <img src="https://img.shields.io/badge/Sections-109-red" alt="Sections">
+  <img src="https://img.shields.io/badge/MITRE%20ATT%26CK-Mapped-crimson" alt="MITRE">
 </p>
 
 ---
@@ -21,10 +23,11 @@
 Script PowerShell standalone para enumeracao completa de ambientes Windows durante pentests. Sem dependencias externas — usa APIs nativas, WMI, ADSI e C# inline (P/Invoke).
 
 ```
- ╔══════════════════════════════════════════════════════╗
- ║   WinEnum - Windows Enumeration & PrivEsc Toolkit   ║
- ║     2063 lines | 15 sections | 50+ techniques       ║
- ╚══════════════════════════════════════════════════════╝
+ +------------------------------------------------------+
+ |   WinEnum - Windows Enumeration & PrivEsc Toolkit   |
+ |   2836 lines | 109 sections | 152 findings          |
+ |   MITRE ATT&CK mapped | Attack path suggestions     |
+ +------------------------------------------------------+
 ```
 
 ## Uso Rapido
@@ -77,6 +80,7 @@ Script PowerShell standalone para enumeracao completa de ambientes Windows duran
 | `Detection` | Auditoria, logging PS, BitLocker, AV/EDR, AMSI/ETW, AppLocker/WDAC, Credential Guard, VM fingerprint |
 | `SCCM` | Agent, NAA extraction, Task Sequences, Collection Variables |
 | `PrintSpooler` | PrintNightmare assessment, drivers vulneraveis, pipes |
+| `AdvRecon` | DPAPI blobs, RDP history, WinRM, RBCD, LAPS v2, gMSA, AdminSDHolder, DNS Admin, Docker/WSL, LLMNR/NBT-NS, NTLM/SMB signing, Coerce surface, AD Trusts, Password Policy |
 
 ## Output
 
@@ -128,6 +132,14 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 - **Shadow Credentials** (msDS-KeyCredentialLink)
 - GPO enumeration
 - High-value group membership
+- **AdminSDHolder** ACL abuse detection
+- **DNS Admin** group abuse (DLL injection on DC)
+- **gMSA** (Group Managed Service Accounts)
+- **LAPS v2** (Windows LAPS) policy and password reading
+- **Machine Account Quota** (RBCD prerequisite)
+- **AD Trust relationships** with SID filtering check
+- **Fine-grained password policies** (PSOs)
+- **Domain/local password policy** enumeration
 
 ### Credential Harvesting
 - Browser passwords (SQLite + DPAPI)
@@ -140,6 +152,20 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 - Git credentials / .netrc
 - Kerberos ticket cache
 - **SCCM NAA** (Network Access Account)
+- **DPAPI credential blobs** and master keys
+- **Windows Vault** (DPAPI) detailed
+- **RDP saved connections** and .rdp files
+- **Unattend/Sysprep** credential extraction
+- **IIS** web.config and applicationHost.config passwords
+- **Cached GPP** (local policy cache)
+
+### Network / Relay Surface
+- **LLMNR / NBT-NS / mDNS** poisoning detection
+- **IPv6 DHCPv6** relay attack surface (mitm6)
+- **NTLM / SMB / LDAP signing** configuration audit
+- **Coerce surface** (PetitPotam / PrinterBug / WebDAV)
+- **WinRM / PSRemoting** trustedhosts
+- **Proxy / WPAD** configuration and MITM surface
 
 ### Detection & Evasion Assessment
 - 30+ AV/EDR product detection
@@ -148,6 +174,14 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 - Credential Guard / VBS status
 - VM / Sandbox fingerprinting
 - PowerShell language mode
+- **Docker / Container** detection and escape surface
+- **WSL** distro enumeration with sensitive file scanning
+
+### Intelligence
+- **MITRE ATT&CK** technique ID mapping for all findings
+- **Automated attack path suggestions** based on findings
+- **Executive summary** with risk assessment and duration
+- **Dangerous privilege analysis** (10 token privileges: SeImpersonate, SeBackup, SeDebug, etc.)
 
 ## Seguranca do Output
 
