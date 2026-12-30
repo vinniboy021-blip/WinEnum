@@ -56,7 +56,8 @@
 .PARAMETER Sections
     Lista de secoes a executar. Valores validos:
     Host, System, Users, Network, Procs, Tasks, Creds, Privesc, Files,
-    AD, PrivescAdv, CredsAdv, Detection, SCCM, Tree, Spooler
+    AD, PrivescAdv, CredsAdv, Detection, SCCM, Tree, Spooler,
+    AdvRecon, ADAbuse, Forensics, Infra
     Se omitido, executa todas as secoes.
 
 .PARAMETER Quick
@@ -79,6 +80,12 @@
 
 .PARAMETER AutoCleanMin
     Auto-deleta artefatos apos N minutos. 0 = desabilitado. Default: 0
+
+.PARAMETER Stealth
+    Modo stealth: suprime output no console, sem banner, sem cores. Apenas gera arquivos.
+
+.PARAMETER NoColor
+    Desabilita cores no output do console (util para redirecionamento).
 
 .EXAMPLE
     .\WinEnum.ps1
@@ -120,10 +127,22 @@ param(
     [string]$Format = "all",
     [int]$TimeoutSec = 120,
     [switch]$Redact,
-    [int]$AutoCleanMin = 0
+    [int]$AutoCleanMin = 0,
+    [switch]$Stealth,
+    [switch]$NoColor
 )
 
+# --- Stealth mode: suppress console output, reduce disk writes ---
+if ($Stealth) { $NoColor = $true }
+
+# Helper: Write-Host wrapper that respects NoColor and Stealth
+function Write-C([string]$Text, [string]$Color = 'Gray') {
+    if ($Stealth) { return }
+    if ($NoColor) { Write-Host $Text } else { Write-Host $Text -ForegroundColor $Color }
+}
+
 # --- Banner ---
+if (-not $Stealth) {
 $banner = @"
 
  +==============================================================+
@@ -137,15 +156,16 @@ $banner = @"
  |          github.com/vinniboy021-blip/WinEnum                 |
  +==============================================================+
 "@
-Write-Host $banner -ForegroundColor Cyan
-Write-Host " [*] Timestamp : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor DarkGray
-Write-Host " [*] User      : $env:USERDOMAIN\$env:USERNAME" -ForegroundColor DarkGray
-Write-Host " [*] Host      : $env:COMPUTERNAME" -ForegroundColor DarkGray
-Write-Host " [*] Elevated  : $([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)" -ForegroundColor DarkGray
-Write-Host " [*] PS Version: $($PSVersionTable.PSVersion)" -ForegroundColor DarkGray
-Write-Host " [*] Sections  : $(if ($Sections.Count -eq 0) { 'ALL' } else { $Sections -join ', ' })" -ForegroundColor DarkGray
-Write-Host " [*] Format    : $Format | Quick=$Quick | NoDump=$NoDump | Redact=$Redact" -ForegroundColor DarkGray
-Write-Host ""
+Write-C $banner 'Cyan'
+Write-C " [*] Timestamp : $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" 'DarkGray'
+Write-C " [*] User      : $env:USERDOMAIN\$env:USERNAME" 'DarkGray'
+Write-C " [*] Host      : $env:COMPUTERNAME" 'DarkGray'
+Write-C " [*] Elevated  : $([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)" 'DarkGray'
+Write-C " [*] PS Version: $($PSVersionTable.PSVersion)" 'DarkGray'
+Write-C " [*] Sections  : $(if ($Sections.Count -eq 0) { 'ALL' } else { $Sections -join ', ' })" 'DarkGray'
+Write-C " [*] Format    : $Format | Quick=$Quick | NoDump=$NoDump | Redact=$Redact | Stealth=$Stealth" 'DarkGray'
+Write-C ""
+}
 
 # --- Mapa de secoes para filtragem por -Sections ---
 $SectionMap = @{
@@ -165,6 +185,10 @@ $SectionMap = @{
     'SCCM'='SCCM / MECM'
     'Tree'='ESTRUTURA DE DIRETORIOS (ARVORE)'
     'Spooler'='PRINT SPOOLER'
+    'AdvRecon'='DPAPI CREDENTIAL BLOBS','DPAPI PROTECT STORAGE','WINDOWS VAULT DETALHADO','RDP SAVED CONNECTIONS','WINRM / PSREMOTING','RBCD ABUSE CANDIDATES','LAPS V2 (WINDOWS LAPS)','GMSA ACCOUNTS','ADMINSDHOLDER','DNS ADMIN ABUSE','BACKUP OPERATORS ABUSE','CACHED GPP LOCAL','UNATTEND / SYSPREP FILES','IIS APPLICATION POOLS','DOCKER / CONTAINER','WSL DETECTION','PROXY / WPAD','LLMNR / NBT-NS / MDNS','IPV6 RELAY SURFACE','NTLM SETTINGS','COERCE ATTACK SURFACE','MACHINE ACCOUNT QUOTA','PASSWORD POLICY','FINE-GRAINED PASSWORD POLICIES','AD TRUST RELATIONSHIPS'
+    'ADAbuse'='AD ACL ABUSE PATHS','DCSYNC RIGHTS','SID HISTORY','PRE-CREATED COMPUTER ACCOUNTS','STALE ACCOUNTS'
+    'Forensics'='FAILED LOGON EVENTS','SCRIPTBLOCK LOG MINING','SYSMON DETECTION','ETW THREAT INTEL','RECENT FILES','ACTIVE SESSIONS'
+    'Infra'='MSSQL INSTANCES','MSSQL LINKED SERVERS','CERTIFICATES WITH PRIVATE KEY','CLM BYPASS INDICATORS','CREDENTIAL FILE SWEEP','AV EXCLUSION PATHS (BROAD)','WRITABLE COM DLLS','NET-NTLMv1 DOWNGRADE VECTORS'
 }
 
 # Helper: verifica se uma secao deve rodar com base em -Sections
