@@ -25,7 +25,7 @@ Script PowerShell standalone para enumeracao completa de ambientes Windows duran
 ```
  +------------------------------------------------------+
  |   WinEnum - Windows Enumeration & PrivEsc Toolkit   |
- |   2836 lines | 109 sections | 152 findings          |
+ |   3352 lines | 128 sections | 179 findings          |
  |   MITRE ATT&CK mapped | Attack path suggestions     |
  +------------------------------------------------------+
 ```
@@ -81,6 +81,9 @@ Script PowerShell standalone para enumeracao completa de ambientes Windows duran
 | `SCCM` | Agent, NAA extraction, Task Sequences, Collection Variables |
 | `PrintSpooler` | PrintNightmare assessment, drivers vulneraveis, pipes |
 | `AdvRecon` | DPAPI blobs, RDP history, WinRM, RBCD, LAPS v2, gMSA, AdminSDHolder, DNS Admin, Docker/WSL, LLMNR/NBT-NS, NTLM/SMB signing, Coerce surface, AD Trusts, Password Policy |
+| `ADAbuse` | ACL abuse paths, DCSync rights, SID History, pre-created computer accounts, stale accounts |
+| `Forensics` | Failed logon events (4625), ScriptBlock log mining, Sysmon, ETW ThreatIntel, active sessions |
+| `Infra` | MSSQL instances/linked servers, certificates, CLM bypass, credential file sweep, writable COM DLLs |
 
 ## Output
 
@@ -177,15 +180,49 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 - **Docker / Container** detection and escape surface
 - **WSL** distro enumeration with sensitive file scanning
 
+### AD Abuse Paths
+- **ACL Abuse Paths** (GenericAll/WriteDacl/WriteOwner on key objects)
+- **DCSync Rights** detection (Replicating Directory Changes)
+- **SID History** abuse detection
+- **Pre-Created Computer Accounts** (PASSWD_NOTREQD)
+- **Stale/Inactive Admin Accounts** (>90 days, enabled)
+
+### Infrastructure
+- **MSSQL Instances** (service account analysis, xp_cmdshell surface)
+- **MSSQL Linked Servers**
+- **Certificates with Exportable Private Key**
+- **CLM Bypass Indicators** (MSBuild, InstallUtil, LOLBAS binaries)
+- **Credential File Sweep** (web.config, .env, .pfx, .kdbx, .key, shadow)
+- **Writable COM DLLs** (hijack surface)
+
+### Forensics / Blue Team
+- **Failed Logon Events** (brute force detection, Event 4625)
+- **PowerShell ScriptBlock Log Mining** (mimikatz, rubeus, etc.)
+- **Sysmon Detection** (presence and config)
+- **ETW Threat Intelligence** provider status
+- **Active Sessions** (qwinsta/query user)
+
 ### Intelligence
 - **MITRE ATT&CK** technique ID mapping for all findings
 - **Automated attack path suggestions** based on findings
 - **Executive summary** with risk assessment and duration
 - **Dangerous privilege analysis** (10 token privileges: SeImpersonate, SeBackup, SeDebug, etc.)
 
+## OPSEC / Stealth
+
+```powershell
+# Stealth mode: sem banner, sem cores, sem output no console
+.\WinEnum.ps1 -Stealth -Format json -Quick -AutoCleanMin 5
+
+# Sem cores (para pipe/redirecionamento)
+.\WinEnum.ps1 -NoColor
+```
+
 ## Seguranca do Output
 
 - **`-Redact`**: substitui credenciais por `[REDACTED]` no output
+- **`-Stealth`**: suprime toda saida no console (OPSEC)
+- **`-NoColor`**: desabilita cores ANSI (para pipe/log)
 - **ACL**: diretorio de saida configurado com permissoes owner-only
 - **`-AutoCleanMin`**: auto-deleta artefatos apos N minutos
 - **SHA-256**: cadeia de custodia para todos os arquivos gerados
@@ -211,6 +248,16 @@ if ($LASTEXITCODE -ge 200) { Write-Host "RISCO ALTO detectado!" }
 | Get-Help integrado | Yes | N/A | N/A | N/A |
 | Pester tests | Yes | N/A | N/A | N/A |
 | CI/CD pipeline | Yes | Yes | Yes | No |
+| DCSync detection | Yes | No | No | No |
+| ACL abuse paths | Yes | No | Parcial | No |
+| LLMNR/NBT-NS check | Yes | No | No | No |
+| NTLM relay surface | Yes | No | Parcial | No |
+| MSSQL enumeration | Yes | No | Yes | No |
+| Docker/WSL detect | Yes | No | No | No |
+| Stealth mode | Yes | No | No | No |
+| MITRE ATT&CK mapping | Yes | No | No | No |
+| Attack path suggest | Yes | No | No | No |
+| Event log forensics | Yes | No | Parcial | No |
 
 ## Requisitos
 
