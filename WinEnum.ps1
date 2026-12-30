@@ -644,11 +644,44 @@ function Redact-Text([string]$Text) {
     return [regex]::Replace($Text, $rx, { param($m) $m.Groups[1].Value + '=[REDACTED]' })
 }
 
-# Adiciona um achado estruturado a lista global. Severidades: Info, Low, Medium, High, Critical.
-# Se -LiveOutput, imprime no console com cor por severidade (redactado).
+# MITRE ATT&CK mapping por categoria de achado
+$MitreMap = @{
+    'Privesc'='T1068/T1548'; 'Unquoted Service Path'='T1574.009'; 'Writable Service Binary'='T1574.010';
+    'AlwaysInstallElevated'='T1218.007'; 'UAC'='T1548.002'; 'Writable PATH Directory'='T1574.007';
+    'DLL Search Order'='T1574.001'; 'IFEO Debugger'='T1546.012'; 'COM Hijacking'='T1546.015';
+    'Scheduled Task'='T1053.005'; 'WMI Persistence'='T1546.003'; 'Autorun'='T1547.001';
+    'High-Value Group'='T1069.002'; 'Dangerous Privilege'='T1134'; 'Token'='T1134.001';
+    'Kerberoastable'='T1558.003'; 'AS-REP Roastable'='T1558.004'; 'Delegation'='T1550';
+    'RBCD'='T1550.003'; 'AD CS'='T1649'; 'Shadow Credentials'='T1556';
+    'GPP cpassword'='T1552.006'; 'Unattend Credential'='T1552.001'; 'WiFi Credential'='T1552.004';
+    'SSH Private Key'='T1552.004'; 'Cloud Credential'='T1552.001'; 'Git Credentials'='T1552.001';
+    'Browser Credential'='T1555.003'; 'DPAPI'='T1555.004'; 'Windows Vault'='T1555.004';
+    'Credential Blob'='T1555.004'; 'Registry Secret'='T1552.002'; 'PowerShell History'='T1552.003';
+    'Install Log'='T1552.001'; 'Secret Environment'='T1552.001'; 'SNMP Community'='T1552.002';
+    'LSASS'='T1003.001'; 'SAM/SYSTEM'='T1003.002'; 'LSA Secrets'='T1003.004';
+    'Cached Domain'='T1003.005'; 'NTDS'='T1003.003'; 'LAPS'='T1555.005';
+    'RDP'='T1021.001'; 'WinRM'='T1021.006'; 'SMB'='T1021.002'; 'Share'='T1021.002';
+    'LLMNR'='T1557.001'; 'NBT-NS'='T1557.001'; 'WPAD'='T1557.001'; 'mDNS'='T1557.001';
+    'NTLM'='T1557.001'; 'Coerce'='T1187'; 'IPv6'='T1557.002';
+    'AV Exclusion'='T1562.001'; 'Detection Gap'='T1562.002'; 'AMSI'='T1562.001';
+    'Credential Guard'='T1556'; 'VM'='T1497'; 'Docker'='T1610'; 'WSL'='T1610';
+    'SCCM'='T1072'; 'DNS Admin'='T1484'; 'AdminSDHolder'='T1484';
+    'AD Trust'='T1482'; 'Password Policy'='T1110'; 'FGPP'='T1110';
+    'MachineAccountQuota'='T1136.002'; 'gMSA'='T1555'; 'WSUS'='T1557';
+    'Proxy'='T1090'; 'IIS'='T1505.003'; 'Print Spooler'='T1547.012';
+    'Hardening'='TA0005'; 'Outlook'='T1552.001'; 'BITLOCKER'='T1486'
+}
+function Get-MitreTag([string]$Category) {
+    foreach ($key in $MitreMap.Keys) {
+        if ($Category -match [regex]::Escape($key)) { return $MitreMap[$key] }
+    }
+    return ''
+}
+
 function Add-Finding {
     param([string]$Category, [string]$Item, [string]$Detail = "", [ValidateSet("Info","Low","Medium","High","Critical")][string]$Severity = "Info")
-    $obj = [pscustomobject]@{ Timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss"); Hostname = $env:COMPUTERNAME; Category = $Category; Severity = $Severity; Item = $Item; Detail = $Detail }
+    $mitre = Get-MitreTag $Category
+    $obj = [pscustomobject]@{ Timestamp = (Get-Date -Format "yyyy-MM-dd HH:mm:ss"); Hostname = $env:COMPUTERNAME; Category = $Category; Severity = $Severity; Item = $Item; Detail = $Detail; MITRE = $mitre }
     $Findings.Add($obj)
     if ($LiveOutput) {
         $color = switch ($Severity) { 'Critical' { 'Red' } 'High' { 'Yellow' } 'Medium' { 'DarkYellow' } 'Low' { 'Cyan' } default { 'Gray' } }
@@ -778,7 +811,8 @@ function Show-Tree {
 # Verifica se o script esta rodando com privilegios de Administrador (elevado)
 $isElevated = $false
 try { $isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { }
-$hostname = $env:COMPUTERNAME  # Nome NetBIOS do host
+$startTime = Get-Date
+$hostname = $env:COMPUTERNAME
 $osInfo = $null; try { $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue } catch { }  # Info do SO via WMI
 $ipList = ""  # Lista de IPs IPv4 (exclui loopback)
 try { $ipList = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^127\.' } | Select-Object -ExpandProperty IPAddress) -join ", " } catch { }
@@ -1792,6 +1826,615 @@ Try-Sec "SCCM / MECM" {
 }
 
 # ============================================================
+# 13b. ADVANCED RECON -- tecnicas avancadas de enumeracao
+# ============================================================
+
+# --- DPAPI Credential Manager blobs ---
+Try-Sec "DPAPI CREDENTIAL BLOBS" {
+    "=== DPAPI Credential Manager Blobs ===" | Out-File $Out -Append -Encoding utf8
+    $credDirs = @(
+        "$env:APPDATA\Microsoft\Credentials",
+        "$env:LOCALAPPDATA\Microsoft\Credentials",
+        "$env:SYSTEMROOT\System32\config\systemprofile\AppData\Local\Microsoft\Credentials",
+        "$env:SYSTEMROOT\System32\config\systemprofile\AppData\Roaming\Microsoft\Credentials"
+    ) | Where-Object { $_ }
+    foreach ($dir in $credDirs) {
+        if (Test-Path $dir) {
+            $blobs = Get-ChildItem $dir -Force -ErrorAction SilentlyContinue
+            foreach ($blob in $blobs) {
+                $bytes = [IO.File]::ReadAllBytes($blob.FullName)
+                $guidBytes = $bytes[36..51]
+                $guidHex = ($guidBytes | ForEach-Object { $_.ToString('x2') }) -join ''
+                "  Blob: $($blob.FullName) | Size=$($blob.Length) | MasterKeyGUID=$guidHex" | Out-File $Out -Append -Encoding utf8
+                Add-Finding -Category "DPAPI Credential Blob" -Item $blob.Name -Detail "Path=$($blob.FullName) MasterKey=$guidHex -- decrypt com masterkey do usuario" -Severity High
+            }
+        }
+    }
+}
+
+# --- Protect storage (IE/Outlook legacy DPAPI) ---
+Try-Sec "DPAPI PROTECT STORAGE" {
+    "=== DPAPI Protected Storage ===" | Out-File $Out -Append -Encoding utf8
+    $protectDirs = @(
+        "$env:APPDATA\Microsoft\Protect",
+        "$env:APPDATA\Microsoft\Protect\$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+    ) | Where-Object { $_ }
+    foreach ($dir in $protectDirs) {
+        if (Test-Path $dir) {
+            $keys = Get-ChildItem $dir -Force -Recurse -ErrorAction SilentlyContinue
+            foreach ($k in $keys) {
+                "  $($k.FullName) | Size=$($k.Length) | Modified=$($k.LastWriteTime)" | Out-File $Out -Append -Encoding utf8
+            }
+            $mkCount = ($keys | Where-Object { $_.Name -match '^[0-9a-f]{8}-' }).Count
+            if ($mkCount -gt 0) {
+                Add-Finding -Category "DPAPI Master Keys" -Item $dir -Detail "$mkCount master key(s) encontrado(s) -- usaveis com senha ou backup key do DC" -Severity Medium
+            }
+        }
+    }
+}
+
+# --- Windows Vault (DPAPI) detalhado ---
+Try-Sec "WINDOWS VAULT DETALHADO" {
+    "=== Windows Vault (Web Credentials / Windows Credentials) ===" | Out-File $Out -Append -Encoding utf8
+    $vaultDirs = @(
+        "$env:LOCALAPPDATA\Microsoft\Vault",
+        "$env:APPDATA\Microsoft\Vault"
+    ) | Where-Object { $_ }
+    foreach ($vd in $vaultDirs) {
+        if (Test-Path $vd) {
+            $schemas = Get-ChildItem $vd -Recurse -Force -ErrorAction SilentlyContinue
+            foreach ($s in $schemas) {
+                "  $($s.FullName) | $($s.Length) bytes" | Out-File $Out -Append -Encoding utf8
+            }
+            $vcrdFiles = $schemas | Where-Object { $_.Extension -eq '.vcrd' }
+            if ($vcrdFiles.Count -gt 0) {
+                Add-Finding -Category "Windows Vault" -Item $vd -Detail "$($vcrdFiles.Count) credential(s) em vault DPAPI" -Severity High
+            }
+        }
+    }
+}
+
+# --- RDP saved connections ---
+Try-Sec "RDP SAVED CONNECTIONS" {
+    "=== RDP Saved Connections ===" | Out-File $Out -Append -Encoding utf8
+    $rdpServers = Get-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client\Servers\*" -ErrorAction SilentlyContinue
+    if ($rdpServers) {
+        foreach ($s in $rdpServers) {
+            $host_ = Split-Path $s.PSPath -Leaf
+            $hint = $s.UsernameHint
+            "  RDP: $host_ | User=$hint" | Out-File $Out -Append -Encoding utf8
+            Add-Finding -Category "RDP History" -Item $host_ -Detail "UsernameHint=$hint -- lateral movement target" -Severity Medium
+        }
+    }
+    $mru = Get-ItemProperty "HKCU:\Software\Microsoft\Terminal Server Client\Default" -ErrorAction SilentlyContinue
+    if ($mru) {
+        $mru.PSObject.Properties | Where-Object { $_.Name -match '^MRU\d+' } | ForEach-Object {
+            "  MRU: $($_.Value)" | Out-File $Out -Append -Encoding utf8
+        }
+    }
+    # .rdp files
+    $rdpFiles = Get-ChildItem "$env:USERPROFILE\Documents","$env:USERPROFILE\Desktop","$env:USERPROFILE\Downloads" -Filter "*.rdp" -ErrorAction SilentlyContinue -Recurse -Depth 2
+    foreach ($rf in $rdpFiles) {
+        $content = Get-Content $rf.FullName -ErrorAction SilentlyContinue
+        $fullAddr = ($content | Select-String 'full address' | Select-Object -First 1)
+        $user = ($content | Select-String 'username' | Select-Object -First 1)
+        "  RDP File: $($rf.FullName) | $fullAddr | $user" | Out-File $Out -Append -Encoding utf8
+        Add-Finding -Category "RDP File" -Item $rf.Name -Detail "$fullAddr -- $user" -Severity Medium
+    }
+}
+
+# --- WinRM / PSRemoting trustedhosts ---
+Try-Sec "WINRM / PSREMOTING" {
+    "=== WinRM / PSRemoting ===" | Out-File $Out -Append -Encoding utf8
+    $winrmSvc = Get-Service WinRM -ErrorAction SilentlyContinue
+    if ($winrmSvc) {
+        "WinRM Service: $($winrmSvc.Status)" | Out-File $Out -Append -Encoding utf8
+        if ($winrmSvc.Status -eq 'Running') {
+            Add-Finding -Category "WinRM" -Item "WinRM Running" -Detail "PSRemoting habilitado -- lateral movement" -Severity Medium
+        }
+    }
+    $trustedHosts = (Get-Item WSMan:\localhost\Client\TrustedHosts -ErrorAction SilentlyContinue).Value
+    if ($trustedHosts) {
+        "TrustedHosts: $trustedHosts" | Out-File $Out -Append -Encoding utf8
+        if ($trustedHosts -eq '*') {
+            Add-Finding -Category "WinRM" -Item "TrustedHosts=*" -Detail "Wildcard -- aceita conexao de qualquer host" -Severity High
+        } else {
+            Add-Finding -Category "WinRM" -Item "TrustedHosts" -Detail $trustedHosts -Severity Info
+        }
+    }
+    # PSSession configs
+    try {
+        $configs = Get-PSSessionConfiguration -ErrorAction SilentlyContinue
+        if ($configs) {
+            foreach ($c in $configs) {
+                "  PSSession: $($c.Name) | Permission=$($c.Permission)" | Out-File $Out -Append -Encoding utf8
+            }
+        }
+    } catch { }
+}
+
+# --- Constrained Delegation / RBCD abuse candidates ---
+Try-Sec "RBCD ABUSE CANDIDATES" {
+    "=== Resource-Based Constrained Delegation (RBCD) ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $rbcdSearch = [adsisearcher]"(msDS-AllowedToActOnBehalfOfOtherIdentity=*)"
+        $rbcdSearch.PropertiesToLoad.AddRange(@("cn","distinguishedname","msds-allowedtoactonbehalfofotheridentity"))
+        $rbcdResults = $rbcdSearch.FindAll()
+        foreach ($r in $rbcdResults) {
+            $dn = ($r.Properties["distinguishedname"] | Select-Object -First 1)
+            "  RBCD: $dn -- AllowedToActOnBehalf definido" | Out-File $Out -Append -Encoding utf8
+            Add-Finding -Category "RBCD" -Item $dn -Detail "msDS-AllowedToActOnBehalfOfOtherIdentity configurado -- possivel abuse path" -Severity High
+        }
+        if ($rbcdResults.Count -eq 0) {
+            "[info] Nenhum objeto com RBCD configurado" | Out-File $Out -Append -Encoding utf8
+        }
+    } catch { "[info] RBCD: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# --- LAPS v2 (Windows LAPS) ---
+Try-Sec "LAPS V2 (WINDOWS LAPS)" {
+    "=== LAPS v2 (Windows LAPS) ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $lapsV2 = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Policies\LAPS" -ErrorAction SilentlyContinue
+        if ($lapsV2) {
+            $lapsV2 | Out-File $Out -Append -Encoding utf8
+            $backupDir = $lapsV2.BackupDirectory
+            $encEnabled = $lapsV2.ADPasswordEncryptionEnabled
+            $detail = "BackupDir=$backupDir | Encryption=$encEnabled"
+            if ($backupDir -eq 1) {
+                Add-Finding -Category "LAPS v2" -Item "Windows LAPS (AD)" -Detail "$detail -- backup para AD" -Severity Info
+            } elseif ($backupDir -eq 2) {
+                Add-Finding -Category "LAPS v2" -Item "Windows LAPS (Azure AD)" -Detail "$detail -- backup para Azure AD" -Severity Info
+            }
+            if (-not $encEnabled -or $encEnabled -eq 0) {
+                Add-Finding -Category "LAPS v2" -Item "LAPS sem encryption" -Detail "ADPasswordEncryptionEnabled=0 -- senha em cleartext no AD" -Severity High
+            }
+        }
+        # Tentar ler senha LAPS do objeto computer
+        $compName = $env:COMPUTERNAME
+        $compSearch = [adsisearcher]"(&(objectClass=computer)(cn=$compName))"
+        $compSearch.PropertiesToLoad.AddRange(@("ms-mcs-admpwd","ms-mcs-admpwdexpirationtime","msLAPS-Password","msLAPS-PasswordExpirationTime"))
+        $comp = $compSearch.FindOne()
+        if ($comp) {
+            $legacyPwd = $comp.Properties["ms-mcs-admpwd"] | Select-Object -First 1
+            $v2Pwd = $comp.Properties["mslaps-password"] | Select-Object -First 1
+            if ($legacyPwd) {
+                "  [!] LAPS Legacy Password: $legacyPwd" | Out-File $Out -Append -Encoding utf8
+                Add-Finding -Category "LAPS" -Item "LAPS Password Readable" -Detail "ms-Mcs-AdmPwd legivel -- senha do admin local exposta" -Severity Critical
+            }
+            if ($v2Pwd) {
+                "  [!] LAPS v2 Password blob found" | Out-File $Out -Append -Encoding utf8
+                Add-Finding -Category "LAPS v2" -Item "LAPS v2 Password Readable" -Detail "msLAPS-Password legivel" -Severity Critical
+            }
+        }
+    } catch { "[info] LAPS v2: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# --- gMSA (Group Managed Service Accounts) ---
+Try-Sec "GMSA ACCOUNTS" {
+    "=== gMSA (Group Managed Service Accounts) ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $gmsaSearch = [adsisearcher]"(objectClass=msDS-GroupManagedServiceAccount)"
+        $gmsaSearch.PropertiesToLoad.AddRange(@("cn","dnshostname","msds-managedpasswordid","msds-groupmsamembership","serviceprincipalname"))
+        $gmsas = $gmsaSearch.FindAll()
+        foreach ($g in $gmsas) {
+            $cn = ($g.Properties["cn"] | Select-Object -First 1)
+            $dns = ($g.Properties["dnshostname"] | Select-Object -First 1)
+            $spn = $g.Properties["serviceprincipalname"] -join "; "
+            "  gMSA: $cn | DNS=$dns | SPN=$spn" | Out-File $Out -Append -Encoding utf8
+            Add-Finding -Category "gMSA" -Item $cn -Detail "DNS=$dns SPN=$spn -- se temos acesso, podemos ler a senha" -Severity Medium
+        }
+        if ($gmsas.Count -eq 0) {
+            "[info] Nenhum gMSA encontrado" | Out-File $Out -Append -Encoding utf8
+        }
+    } catch { "[info] gMSA: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# --- AdminSDHolder abuse ---
+Try-Sec "ADMINSDHOLDER" {
+    "=== AdminSDHolder ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $configNC = ([adsi]"LDAP://RootDSE").configurationNamingContext
+        $domainNC = ([adsi]"LDAP://RootDSE").defaultNamingContext
+        $sdHolder = [adsi]"LDAP://CN=AdminSDHolder,CN=System,$domainNC"
+        if ($sdHolder) {
+            $sd = $sdHolder.ObjectSecurity
+            foreach ($ace in $sd.Access) {
+                $identity = $ace.IdentityReference.Value
+                if ($identity -notmatch 'Domain Admins|Enterprise Admins|SYSTEM|Administrators|Account Operators|Schema Admins') {
+                    if ($ace.ActiveDirectoryRights -match 'GenericAll|GenericWrite|WriteDacl|WriteOwner|WriteProperty') {
+                        "  [!] $identity tem $($ace.ActiveDirectoryRights) no AdminSDHolder" | Out-File $Out -Append -Encoding utf8
+                        Add-Finding -Category "AdminSDHolder" -Item $identity -Detail "$($ace.ActiveDirectoryRights) -- pode propagar permissoes para objetos protegidos" -Severity Critical
+                    }
+                }
+            }
+        }
+    } catch { "[info] AdminSDHolder: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# --- DNS Admin abuse ---
+Try-Sec "DNS ADMIN ABUSE" {
+    "=== DNS Admin Group ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $dnsAdmins = [adsisearcher]"(&(objectCategory=group)(cn=DnsAdmins))"
+        $result = $dnsAdmins.FindOne()
+        if ($result) {
+            $members = $result.Properties["member"]
+            foreach ($m in $members) {
+                "  DnsAdmin: $m" | Out-File $Out -Append -Encoding utf8
+                Add-Finding -Category "DNS Admin" -Item $m -Detail "Membro de DnsAdmins -- pode carregar DLL arbitraria no dns.exe (DC privesc)" -Severity High
+            }
+        }
+    } catch { }
+    # Verificar se usuario atual e DnsAdmin
+    $groupsCheck = whoami /groups 2>$null
+    if ($groupsCheck -match 'DnsAdmins') {
+        Add-Finding -Category "DNS Admin" -Item "CURRENT USER" -Detail "Usuario atual e DnsAdmin -- pode executar DLL no DC via dnscmd" -Severity Critical
+    }
+}
+
+# --- Backup Operators abuse ---
+Try-Sec "BACKUP OPERATORS ABUSE" {
+    "=== Backup Operators ===" | Out-File $Out -Append -Encoding utf8
+    $groupsCheck = whoami /groups 2>$null
+    if ($groupsCheck -match 'Backup Operators') {
+        Add-Finding -Category "Backup Operators" -Item "CURRENT USER" -Detail "SeBackupPrivilege + SeRestorePrivilege -- pode ler qualquer arquivo incluindo SAM/NTDS.dit" -Severity Critical
+    }
+    $privs = whoami /priv 2>$null
+    $dangerousPrivs = @(
+        @{Name='SeBackupPrivilege';Desc='Ler qualquer arquivo (bypass ACL)';Sev='Critical'},
+        @{Name='SeRestorePrivilege';Desc='Escrever qualquer arquivo (bypass ACL)';Sev='Critical'},
+        @{Name='SeTakeOwnershipPrivilege';Desc='Tomar ownership de qualquer objeto';Sev='Critical'},
+        @{Name='SeDebugPrivilege';Desc='Debug qualquer processo (dump LSASS, inject)';Sev='Critical'},
+        @{Name='SeImpersonatePrivilege';Desc='Impersonar tokens (Potato attacks)';Sev='High'},
+        @{Name='SeAssignPrimaryTokenPrivilege';Desc='Atribuir token primario (Potato)';Sev='High'},
+        @{Name='SeLoadDriverPrivilege';Desc='Carregar driver (kernel exploit)';Sev='Critical'},
+        @{Name='SeTcbPrivilege';Desc='Act as part of OS (God mode)';Sev='Critical'},
+        @{Name='SeCreateTokenPrivilege';Desc='Criar token arbitrario';Sev='Critical'},
+        @{Name='SeMachineAccountPrivilege';Desc='Adicionar machine account ao dominio (RBCD)';Sev='High'}
+    )
+    foreach ($dp in $dangerousPrivs) {
+        if ($privs -match "$($dp.Name).*Enabled") {
+            Add-Finding -Category "Dangerous Privilege" -Item $dp.Name -Detail "$($dp.Desc) -- HABILITADO" -Severity $dp.Sev
+        }
+    }
+}
+
+# --- Cached GPP passwords (Group Policy Preferences em SYSVOL local) ---
+Try-Sec "CACHED GPP LOCAL" {
+    "=== Cached GPP (local policy cache) ===" | Out-File $Out -Append -Encoding utf8
+    $gppCacheDirs = @(
+        "$env:ALLUSERSPROFILE\Microsoft\Group Policy\History",
+        "$env:SYSTEMROOT\System32\GroupPolicy\DataStore"
+    ) | Where-Object { $_ }
+    $rx = 'cpassword="([^"]+)"'
+    foreach ($gd in $gppCacheDirs) {
+        if (Test-Path $gd) {
+            $xmls = Get-ChildItem $gd -Recurse -Include *.xml -ErrorAction SilentlyContinue
+            foreach ($x in $xmls) {
+                $content = Get-Content $x.FullName -Raw -ErrorAction SilentlyContinue
+                if ($content -match $rx) {
+                    $cp = $Matches[1]
+                    "  [!] $($x.FullName) -> cpassword=$cp" | Out-File $Out -Append -Encoding utf8
+                    Add-Finding -Category "GPP cpassword (local cache)" -Item $x.FullName -Detail "cpassword encontrado no cache local de GPO" -Severity Critical
+                }
+            }
+        }
+    }
+}
+
+# --- Unattend / Sysprep files ---
+Try-Sec "UNATTEND / SYSPREP FILES" {
+    "=== Unattend / Sysprep Credential Files ===" | Out-File $Out -Append -Encoding utf8
+    $unattendPaths = @(
+        "C:\unattend.xml", "C:\Windows\Panther\unattend.xml", "C:\Windows\Panther\Unattend\Unattend.xml",
+        "C:\Windows\system32\sysprep.inf", "C:\Windows\system32\sysprep\sysprep.xml",
+        "C:\Windows\Panther\setupinfo", "C:\Windows\Panther\setupinfo.log",
+        "C:\Windows\inf\setupapi.dev.log"
+    )
+    $pwdRx = '(?i)(password|adminpassword|autologon|userpassword).*?>(.*?)<'
+    foreach ($up in $unattendPaths) {
+        if (Test-Path $up) {
+            $content = Get-Content $up -Raw -ErrorAction SilentlyContinue
+            if ($content -match $pwdRx) {
+                "  [!] $up contem credencial" | Out-File $Out -Append -Encoding utf8
+                $allMatches = [regex]::Matches($content, $pwdRx)
+                foreach ($m in $allMatches) {
+                    Add-Finding -Category "Unattend Credential" -Item $up -Detail "$($m.Groups[1].Value)=$($m.Groups[2].Value)" -Severity Critical
+                }
+            } else {
+                Add-Finding -Category "Unattend File" -Item $up -Detail "Arquivo existe -- verificar manualmente" -Severity Medium
+            }
+        }
+    }
+}
+
+# --- IIS Application Pools (identidades) ---
+Try-Sec "IIS APPLICATION POOLS" {
+    "=== IIS Application Pools ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $appPools = Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsApplicationPoolSetting -ErrorAction SilentlyContinue
+        if (-not $appPools) {
+            $webConfigPaths = @("C:\Windows\System32\inetsrv\config\applicationHost.config", "C:\inetpub\wwwroot\web.config")
+            foreach ($wcp in $webConfigPaths) {
+                if (Test-Path $wcp) {
+                    $content = Get-Content $wcp -Raw -ErrorAction SilentlyContinue
+                    $poolMatches = [regex]::Matches($content, '(?i)password="([^"]+)"')
+                    foreach ($pm in $poolMatches) {
+                        "  [!] Senha em $wcp" | Out-File $Out -Append -Encoding utf8
+                        Add-Finding -Category "IIS Config" -Item $wcp -Detail "Senha encontrada em config IIS" -Severity Critical
+                    }
+                    $connMatches = [regex]::Matches($content, '(?i)connectionString="([^"]+)"')
+                    foreach ($cm in $connMatches) {
+                        $cs = $cm.Groups[1].Value
+                        if ($cs -match '(?i)password|pwd') {
+                            "  [!] Connection string com senha em $wcp" | Out-File $Out -Append -Encoding utf8
+                            Add-Finding -Category "IIS Connection String" -Item $wcp -Detail $cs -Severity Critical
+                        }
+                    }
+                }
+            }
+        }
+    } catch { }
+}
+
+# --- Docker / Container escape ---
+Try-Sec "DOCKER / CONTAINER" {
+    "=== Docker / Container Detection ===" | Out-File $Out -Append -Encoding utf8
+    $inContainer = $false
+    if (Test-Path "C:\.dockerenv" -ErrorAction SilentlyContinue) { $inContainer = $true; Add-Finding -Category "Container" -Item ".dockerenv" -Detail "Dentro de container Docker" -Severity Info }
+    if ($env:CONTAINER -or $env:DOCKER_CONTAINER) { $inContainer = $true }
+    # Docker socket
+    $dockerPipe = Test-Path "\\.\pipe\docker_engine" -ErrorAction SilentlyContinue
+    if ($dockerPipe) {
+        "  Docker socket acessivel: \\.\pipe\docker_engine" | Out-File $Out -Append -Encoding utf8
+        Add-Finding -Category "Docker" -Item "Docker Socket" -Detail "\\.\pipe\\docker_engine acessivel -- container escape / host compromise" -Severity Critical
+    }
+    # Docker Desktop
+    $dockerExe = Get-Process docker -ErrorAction SilentlyContinue
+    if ($dockerExe) {
+        "  Docker process running" | Out-File $Out -Append -Encoding utf8
+        try {
+            $images = docker images --format "{{.Repository}}:{{.Tag}}" 2>$null
+            if ($images) { $images | Out-File $Out -Append -Encoding utf8 }
+            $containers = docker ps -a --format "{{.Names}} ({{.Image}}) {{.Status}}" 2>$null
+            if ($containers) { $containers | Out-File $Out -Append -Encoding utf8 }
+        } catch { }
+        Add-Finding -Category "Docker" -Item "Docker Running" -Detail "Docker ativo no host" -Severity Medium
+    }
+}
+
+# --- WSL (Windows Subsystem for Linux) ---
+Try-Sec "WSL DETECTION" {
+    "=== WSL (Windows Subsystem for Linux) ===" | Out-File $Out -Append -Encoding utf8
+    $wslPath = "$env:LOCALAPPDATA\Packages"
+    $wslDistros = Get-ChildItem $wslPath -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Ubuntu|Debian|Kali|SUSE|Alpine|Fedora|CanonicalGroup' }
+    if ($wslDistros) {
+        foreach ($d in $wslDistros) {
+            "  WSL Distro: $($d.Name)" | Out-File $Out -Append -Encoding utf8
+            # Procurar arquivos sensiveis no rootfs
+            $rootfs = Join-Path $d.FullName "LocalState\rootfs"
+            foreach ($sensitiveFile in @("etc/shadow","etc/passwd","root/.bash_history","home/*/.bash_history","root/.ssh/id_rsa","home/*/.ssh/id_rsa")) {
+                $resolved = Get-ChildItem (Join-Path $rootfs $sensitiveFile) -ErrorAction SilentlyContinue
+                foreach ($rf in $resolved) {
+                    "    [!] $($rf.FullName)" | Out-File $Out -Append -Encoding utf8
+                    Add-Finding -Category "WSL" -Item $rf.Name -Detail "WSL sensitive file: $($rf.FullName)" -Severity High
+                }
+            }
+        }
+        Add-Finding -Category "WSL" -Item "WSL Installed" -Detail "$($wslDistros.Count) distro(s) -- pode conter credenciais Linux" -Severity Medium
+    }
+}
+
+# --- Proxy settings / WPAD ---
+Try-Sec "PROXY / WPAD" {
+    "=== Proxy / WPAD ===" | Out-File $Out -Append -Encoding utf8
+    $proxy = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
+    if ($proxy.ProxyEnable -eq 1) {
+        "  Proxy: $($proxy.ProxyServer)" | Out-File $Out -Append -Encoding utf8
+        Add-Finding -Category "Proxy" -Item "HTTP Proxy" -Detail "ProxyServer=$($proxy.ProxyServer)" -Severity Info
+    }
+    if ($proxy.AutoConfigURL) {
+        "  WPAD/PAC: $($proxy.AutoConfigURL)" | Out-File $Out -Append -Encoding utf8
+        if ($proxy.AutoConfigURL -match '^http://') {
+            Add-Finding -Category "Proxy" -Item "WPAD sem TLS" -Detail "PAC via HTTP: $($proxy.AutoConfigURL) -- MITM/credential relay" -Severity High
+        }
+    }
+    # WPAD via DNS
+    try {
+        $wpadResolve = Resolve-DnsName wpad -ErrorAction SilentlyContinue
+        if ($wpadResolve) {
+            $wpadIp = ($wpadResolve | Where-Object { $_.QueryType -eq 'A' }).IPAddress
+            "  WPAD DNS resolve: $wpadIp" | Out-File $Out -Append -Encoding utf8
+            Add-Finding -Category "WPAD" -Item "WPAD DNS" -Detail "wpad resolve para $wpadIp -- possivel poisoning target" -Severity Medium
+        }
+    } catch { }
+}
+
+# --- LLMNR / NBT-NS / mDNS (poisoning targets) ---
+Try-Sec "LLMNR / NBT-NS / MDNS" {
+    "=== LLMNR / NBT-NS / mDNS ===" | Out-File $Out -Append -Encoding utf8
+    # LLMNR
+    $llmnr = Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient" -ErrorAction SilentlyContinue
+    $llmnrDisabled = $llmnr.EnableMulticast -eq 0
+    "LLMNR: $(if ($llmnrDisabled) {'DESABILITADO'} else {'HABILITADO (default)'})" | Out-File $Out -Append -Encoding utf8
+    if (-not $llmnrDisabled) {
+        Add-Finding -Category "LLMNR" -Item "LLMNR Habilitado" -Detail "Vulneravel a LLMNR poisoning (Responder/Inveigh)" -Severity High
+    }
+    # NBT-NS
+    $nbtAdapters = Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces" -ErrorAction SilentlyContinue
+    $nbtEnabled = $false
+    foreach ($adapter in $nbtAdapters) {
+        $nbtOpt = (Get-ItemProperty $adapter.PSPath -ErrorAction SilentlyContinue).NetbiosOptions
+        if ($nbtOpt -ne 2) { $nbtEnabled = $true }
+    }
+    "NBT-NS: $(if ($nbtEnabled) {'HABILITADO em algum adapter'} else {'DESABILITADO'})" | Out-File $Out -Append -Encoding utf8
+    if ($nbtEnabled) {
+        Add-Finding -Category "NBT-NS" -Item "NetBIOS Name Service" -Detail "NBT-NS habilitado -- vulneravel a poisoning" -Severity High
+    }
+    # mDNS
+    $mdns = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters" -ErrorAction SilentlyContinue
+    $mdnsDisabled = $mdns.EnableMDNS -eq 0
+    "mDNS: $(if ($mdnsDisabled) {'DESABILITADO'} else {'HABILITADO (default)'})" | Out-File $Out -Append -Encoding utf8
+    if (-not $mdnsDisabled) {
+        Add-Finding -Category "mDNS" -Item "mDNS Habilitado" -Detail "Multicast DNS habilitado -- possivel poisoning" -Severity Medium
+    }
+}
+
+# --- IPv6 (relay attacks) ---
+Try-Sec "IPV6 RELAY SURFACE" {
+    "=== IPv6 (mitm6/relay) ===" | Out-File $Out -Append -Encoding utf8
+    $ipv6Adapters = Get-NetIPAddress -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^::1$|^fe80::1$' }
+    if ($ipv6Adapters) {
+        foreach ($a in $ipv6Adapters) {
+            "  $($a.InterfaceAlias): $($a.IPAddress)" | Out-File $Out -Append -Encoding utf8
+        }
+        $hasDHCPv6 = Get-NetIPInterface -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object { $_.Dhcp -eq 'Enabled' }
+        if ($hasDHCPv6) {
+            Add-Finding -Category "IPv6" -Item "DHCPv6 Enabled" -Detail "DHCPv6 habilitado -- vulneravel a mitm6 relay" -Severity High
+        }
+    }
+}
+
+# --- NTLM Settings (NTLMv1 / signing) ---
+Try-Sec "NTLM SETTINGS" {
+    "=== NTLM Configuration ===" | Out-File $Out -Append -Encoding utf8
+    $lmCompat = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -ErrorAction SilentlyContinue).LmCompatibilityLevel
+    "LmCompatibilityLevel: $lmCompat" | Out-File $Out -Append -Encoding utf8
+    if ($null -eq $lmCompat -or $lmCompat -lt 3) {
+        Add-Finding -Category "NTLM" -Item "NTLMv1 Allowed" -Detail "LmCompatibilityLevel=$lmCompat (< 3) -- NTLMv1 hashes capturaveis/crackaveis" -Severity High
+    }
+    # SMB Signing
+    $smbSign = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -ErrorAction SilentlyContinue
+    $requireSign = $smbSign.RequireSecuritySignature
+    "SMB Server RequireSecuritySignature: $requireSign" | Out-File $Out -Append -Encoding utf8
+    if ($requireSign -ne 1) {
+        Add-Finding -Category "SMB" -Item "SMB Signing Not Required" -Detail "RequireSecuritySignature=$requireSign -- vulneravel a NTLM relay" -Severity High
+    }
+    $smbClient = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" -ErrorAction SilentlyContinue
+    "SMB Client RequireSecuritySignature: $($smbClient.RequireSecuritySignature)" | Out-File $Out -Append -Encoding utf8
+    # LDAP Signing
+    $ldapSign = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\NTDS\Parameters" -ErrorAction SilentlyContinue).LDAPServerIntegrity
+    if ($null -ne $ldapSign) {
+        "LDAP Server Signing: $ldapSign" | Out-File $Out -Append -Encoding utf8
+        if ($ldapSign -lt 2) {
+            Add-Finding -Category "LDAP" -Item "LDAP Signing Not Required" -Detail "LDAPServerIntegrity=$ldapSign -- LDAP relay possivel" -Severity High
+        }
+    }
+}
+
+# --- Coerce / PetitPotam / PrinterBug surface ---
+Try-Sec "COERCE ATTACK SURFACE" {
+    "=== Coerce Attack Surface (PetitPotam/PrinterBug/DFSCoerce) ===" | Out-File $Out -Append -Encoding utf8
+    # EFS (PetitPotam)
+    $efsSvc = Get-Service EFS -ErrorAction SilentlyContinue
+    if ($efsSvc -and $efsSvc.Status -eq 'Running') {
+        "  EFS Service: Running" | Out-File $Out -Append -Encoding utf8
+        Add-Finding -Category "Coerce" -Item "EFS Running (PetitPotam)" -Detail "EFS ativo -- alvo para PetitPotam NTLM coerce" -Severity Medium
+    }
+    # Spooler (PrinterBug)
+    $spoolSvc = Get-Service Spooler -ErrorAction SilentlyContinue
+    if ($spoolSvc -and $spoolSvc.Status -eq 'Running') {
+        "  Spooler Service: Running" | Out-File $Out -Append -Encoding utf8
+        Add-Finding -Category "Coerce" -Item "Spooler Running (PrinterBug)" -Detail "Spooler ativo -- alvo para SpoolSample/PrinterBug" -Severity Medium
+    }
+    # WebClient (WebDAV coerce for local relay)
+    $webclientSvc = Get-Service WebClient -ErrorAction SilentlyContinue
+    if ($webclientSvc -and $webclientSvc.Status -eq 'Running') {
+        "  WebClient Service: Running" | Out-File $Out -Append -Encoding utf8
+        Add-Finding -Category "Coerce" -Item "WebClient Running" -Detail "WebDAV client ativo -- permite NTLM coerce local sem SMB signing" -Severity High
+    }
+}
+
+# --- Machine Account Quota ---
+Try-Sec "MACHINE ACCOUNT QUOTA" {
+    "=== ms-DS-MachineAccountQuota ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $domainNC = ([adsi]"LDAP://RootDSE").defaultNamingContext
+        $domain = [adsi]"LDAP://$domainNC"
+        $maq = $domain.Properties["ms-DS-MachineAccountQuota"] | Select-Object -First 1
+        "MachineAccountQuota: $maq" | Out-File $Out -Append -Encoding utf8
+        if ($maq -gt 0) {
+            Add-Finding -Category "AD Config" -Item "MachineAccountQuota=$maq" -Detail "Usuarios podem criar ate $maq machine accounts -- util para RBCD abuse" -Severity High
+        }
+    } catch { "[info] MAQ: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# --- Password Policy ---
+Try-Sec "PASSWORD POLICY" {
+    "=== Domain Password Policy ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $domainNC = ([adsi]"LDAP://RootDSE").defaultNamingContext
+        $domain = [adsi]"LDAP://$domainNC"
+        $lockout = $domain.Properties["lockoutThreshold"] | Select-Object -First 1
+        $lockoutDuration = $domain.Properties["lockoutDuration"] | Select-Object -First 1
+        $minPwdLen = $domain.Properties["minPwdLength"] | Select-Object -First 1
+        $pwdHistory = $domain.Properties["pwdHistoryLength"] | Select-Object -First 1
+        $pwdComplexity = $domain.Properties["pwdProperties"] | Select-Object -First 1
+        "  MinPasswordLength: $minPwdLen" | Out-File $Out -Append -Encoding utf8
+        "  LockoutThreshold: $lockout" | Out-File $Out -Append -Encoding utf8
+        "  PwdHistoryLength: $pwdHistory" | Out-File $Out -Append -Encoding utf8
+        "  PwdProperties: $pwdComplexity" | Out-File $Out -Append -Encoding utf8
+        if ($lockout -eq 0) {
+            Add-Finding -Category "Password Policy" -Item "No Account Lockout" -Detail "LockoutThreshold=0 -- brute force sem lockout" -Severity High
+        }
+        if ($minPwdLen -lt 8) {
+            Add-Finding -Category "Password Policy" -Item "Weak MinLength" -Detail "MinPwdLength=$minPwdLen (< 8)" -Severity Medium
+        }
+    } catch { "[info] Password Policy: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+    # Local password policy
+    "=== Local Password Policy ===" | Out-File $Out -Append -Encoding utf8
+    net accounts 2>$null | Out-File $Out -Append -Encoding utf8
+}
+
+# --- Fine-grained password policies ---
+Try-Sec "FINE-GRAINED PASSWORD POLICIES" {
+    "=== Fine-Grained Password Policies (PSOs) ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $configNC = ([adsi]"LDAP://RootDSE").configurationNamingContext
+        $domainNC = ([adsi]"LDAP://RootDSE").defaultNamingContext
+        $psoSearch = [adsisearcher]"(objectClass=msDS-PasswordSettings)"
+        $psoSearch.SearchRoot = [adsi]"LDAP://CN=Password Settings Container,CN=System,$domainNC"
+        $psoSearch.PropertiesToLoad.AddRange(@("cn","msds-lockoutthreshold","msds-minimumpasswordlength","msds-psoappliesto","msds-passwordcomplexityenabled"))
+        $psos = $psoSearch.FindAll()
+        foreach ($pso in $psos) {
+            $name = ($pso.Properties["cn"] | Select-Object -First 1)
+            $lockout = ($pso.Properties["msds-lockoutthreshold"] | Select-Object -First 1)
+            $minLen = ($pso.Properties["msds-minimumpasswordlength"] | Select-Object -First 1)
+            $appliesTo = $pso.Properties["msds-psoappliesto"] -join "; "
+            "  PSO: $name | Lockout=$lockout | MinLen=$minLen | AppliesTo=$appliesTo" | Out-File $Out -Append -Encoding utf8
+            if ($lockout -eq 0) {
+                Add-Finding -Category "FGPP" -Item $name -Detail "LockoutThreshold=0 para $appliesTo" -Severity High
+            }
+        }
+    } catch { "[info] FGPP: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# --- Trust relationships ---
+Try-Sec "AD TRUST RELATIONSHIPS" {
+    "=== Active Directory Trust Relationships ===" | Out-File $Out -Append -Encoding utf8
+    try {
+        $trustSearch = [adsisearcher]"(objectClass=trustedDomain)"
+        $trustSearch.PropertiesToLoad.AddRange(@("cn","trustdirection","trusttype","trustattributes","flatname"))
+        $trusts = $trustSearch.FindAll()
+        foreach ($t in $trusts) {
+            $name = ($t.Properties["cn"] | Select-Object -First 1)
+            $dir = ($t.Properties["trustdirection"] | Select-Object -First 1)
+            $type = ($t.Properties["trusttype"] | Select-Object -First 1)
+            $attrs = ($t.Properties["trustattributes"] | Select-Object -First 1)
+            $dirStr = switch ($dir) { 0 {"Disabled"} 1 {"Inbound"} 2 {"Outbound"} 3 {"Bidirectional"} default {"$dir"} }
+            $typeStr = switch ($type) { 1 {"Downlevel (NT)"} 2 {"Uplevel (AD)"} 3 {"MIT (Kerberos)"} 4 {"DCE"} default {"$type"} }
+            "  Trust: $name | Dir=$dirStr | Type=$typeStr | Attrs=$attrs" | Out-File $Out -Append -Encoding utf8
+            $sidFiltering = -not ($attrs -band 4)
+            if (-not $sidFiltering) {
+                Add-Finding -Category "AD Trust" -Item $name -Detail "SID Filtering DESABILITADO (TRUST_ATTRIBUTE_QUARANTINED_DOMAIN=0) -- SID history abuse" -Severity Critical
+            }
+            Add-Finding -Category "AD Trust" -Item $name -Detail "Direction=$dirStr Type=$typeStr -- lateral movement cross-forest" -Severity Medium
+        }
+    } catch { "[info] Trusts: $($_.Exception.Message)" | Out-File $Out -Append -Encoding utf8 }
+}
+
+# ============================================================
 # 14. ESTRUTURA DE DIRETORIOS (ARVORE) -- mapeamento visual da estrutura de arquivos
 #    Gera arvore tipo 'tree' para C:\Users, inetpub, ProgramData, Program Files, etc.
 #    Util para identificar rapidamente aplicacoes, diretorio web, e arquivos fora do padrao
@@ -2114,20 +2757,59 @@ try {
     }
 } catch { }
 
-# Resumo final no console
+# Executive Summary com attack paths sugeridos
 Write-Host ""
 Write-Host "=====================================================================" -ForegroundColor Cyan
 Write-Host "                    WinEnum Enumeration Complete" -ForegroundColor Cyan
 Write-Host "=====================================================================" -ForegroundColor Cyan
-Write-Host "[*] Resultados:" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "[*] EXECUTIVE SUMMARY" -ForegroundColor White
+Write-Host "    Host     : $hostname ($osCaption)" -ForegroundColor Gray
+Write-Host "    User     : $env:USERDOMAIN\$env:USERNAME $(if ($isElevated) {'[ELEVATED]'} else {'[standard]'})" -ForegroundColor Gray
+Write-Host "    Domain   : $(if ($env:USERDNSDOMAIN) {$env:USERDNSDOMAIN} else {'N/A (workgroup)'})" -ForegroundColor Gray
+Write-Host "    Duration : $([math]::Round(((Get-Date) - $startTime).TotalSeconds, 1))s" -ForegroundColor Gray
+Write-Host ""
+Write-Host "[*] RISK ASSESSMENT: $riskLevel (Score: $riskScore)" -ForegroundColor $(if ($riskScore -ge 100) {'Red'} elseif ($riskScore -ge 50) {'Yellow'} else {'Green'})
+Write-Host "    Critical: $($scoringData.Critical) | High: $($scoringData.High) | Medium: $($scoringData.Medium) | Low: $($scoringData.Low) | Info: $($scoringData.Info)"
+Write-Host ""
+# Attack path suggestions
+$attackPaths = @()
+$critFindings = $FindingsDedup | Where-Object { $_.Severity -eq 'Critical' }
+$highFindings = $FindingsDedup | Where-Object { $_.Severity -eq 'High' }
+if ($critFindings | Where-Object { $_.Category -match 'SAM|LSASS|NTDS|LSA' }) { $attackPaths += "CRED DUMP -> Extrair hashes de SAM/LSASS/NTDS -> PTH/crack" }
+if ($critFindings | Where-Object { $_.Category -match 'LAPS' }) { $attackPaths += "LAPS -> Senha de admin local legivel -> lateral movement" }
+if ($highFindings | Where-Object { $_.Category -match 'Kerberoast' }) { $attackPaths += "KERBEROAST -> Solicitar TGS -> crack offline -> domain admin" }
+if ($highFindings | Where-Object { $_.Category -match 'AS-REP' }) { $attackPaths += "AS-REP ROAST -> Solicitar AS-REP -> crack offline" }
+if ($critFindings | Where-Object { $_.Category -match 'Delegation|RBCD' }) { $attackPaths += "DELEGATION ABUSE -> Impersonar admin via S4U/RBCD" }
+if ($critFindings | Where-Object { $_.Category -match 'GPP|cpassword' }) { $attackPaths += "GPP CPASSWORD -> Decriptar senha do SYSVOL (MS14-025)" }
+if ($highFindings | Where-Object { $_.Category -match 'Dangerous Privilege' -and $_.Item -match 'SeImpersonate|SeAssignPrimary' }) { $attackPaths += "POTATO ATTACK -> SeImpersonate -> SYSTEM via GodPotato/JuicyPotato" }
+if ($highFindings | Where-Object { $_.Category -match 'Dangerous Privilege' -and $_.Item -match 'SeBackup' }) { $attackPaths += "BACKUP ABUSE -> SeBackupPrivilege -> Ler SAM/NTDS.dit" }
+if ($critFindings | Where-Object { $_.Category -match 'AlwaysInstall' }) { $attackPaths += "MSI ABUSE -> AlwaysInstallElevated -> MSI malicioso como SYSTEM" }
+if ($highFindings | Where-Object { $_.Category -match 'Unquoted|Writable Service|Writable PATH' }) { $attackPaths += "SERVICE/PATH HIJACK -> Substituir binario -> exec como SYSTEM" }
+if ($highFindings | Where-Object { $_.Category -match 'AD CS' }) { $attackPaths += "AD CS -> Certificado ESCx -> impersonar Domain Admin" }
+if ($highFindings | Where-Object { $_.Category -match 'LLMNR|NBT-NS|WPAD|SMB Signing' }) { $attackPaths += "RELAY/POISON -> Responder/ntlmrelayx -> capturar/relay NTLMv2" }
+if ($critFindings | Where-Object { $_.Category -match 'AdminSDHolder' }) { $attackPaths += "ADMINSDHOLDER -> Propagar ACL para objetos protegidos -> Domain Admin" }
+if ($critFindings | Where-Object { $_.Category -match 'DNS Admin' }) { $attackPaths += "DNSADMIN -> DLL injection no dns.exe -> SYSTEM no DC" }
+if ($highFindings | Where-Object { $_.Category -match 'AD Trust' -and $_.Detail -match 'SID Filtering.*DESAB' }) { $attackPaths += "CROSS-FOREST -> SID History injection -> comprometer forest trust" }
+if ($critFindings | Where-Object { $_.Category -match 'Docker' }) { $attackPaths += "CONTAINER ESCAPE -> Docker socket acessivel -> host compromise" }
+if ($attackPaths.Count -gt 0) {
+    Write-Host "[!] SUGGESTED ATTACK PATHS:" -ForegroundColor Red
+    foreach ($ap in $attackPaths) { Write-Host "    -> $ap" -ForegroundColor Yellow }
+    Write-Host ""
+}
+# Top MITRE ATT&CK techniques
+$mitreHits = $FindingsDedup | Where-Object { $_.MITRE } | Group-Object MITRE | Sort-Object Count -Descending | Select-Object -First 10
+if ($mitreHits.Count -gt 0) {
+    Write-Host "[*] TOP MITRE ATT&CK TECHNIQUES:" -ForegroundColor Magenta
+    foreach ($m in $mitreHits) { Write-Host "    $($m.Name) ($($m.Count) finding(s))" -ForegroundColor Gray }
+    Write-Host ""
+}
+Write-Host "[*] OUTPUT FILES:" -ForegroundColor Cyan
 Write-Host "    Text Report : $Out"
 Write-Host "    JSON Report : $OutJson"
 Write-Host "    CSV Report  : $OutCsv"
 Write-Host "    HTML Report : $OutHtml"
 Write-Host "    Dumps Dir   : $DumpDir"
-Write-Host ""
-Write-Host "[*] Risk Assessment: $riskLevel (Score: $riskScore)"
-Write-Host "    Critical: $($scoringData.Critical) | High: $($scoringData.High) | Medium: $($scoringData.Medium) | Low: $($scoringData.Low) | Info: $($scoringData.Info)"
 Write-Host ""
 Write-Host "[!] IMPORTANT: These files contain sensitive data (passwords, hashes, tokens, dumps)."
 Write-Host "[!] Delete them when engagement is complete. Never store on personal devices."
