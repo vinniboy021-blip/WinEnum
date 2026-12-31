@@ -11,7 +11,7 @@ jobs:
     name: PSScriptAnalyzer Lint
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install PSScriptAnalyzer
         shell: pwsh
@@ -34,7 +34,7 @@ jobs:
     name: Syntax Validation
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Parse script (syntax check)
         shell: pwsh
@@ -69,7 +69,7 @@ jobs:
     name: C# Inline Compilation
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Extract and compile C# types
         shell: pwsh
@@ -104,7 +104,7 @@ jobs:
     name: Functional Test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run WinEnum (System section only, JSON output)
         shell: pwsh
@@ -141,7 +141,7 @@ jobs:
     name: Pester Unit Tests
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Pester
         shell: pwsh
@@ -170,7 +170,7 @@ jobs:
     name: Report Metadata
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Script stats
         run: |
